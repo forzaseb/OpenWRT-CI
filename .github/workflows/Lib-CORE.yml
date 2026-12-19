@@ -44,6 +44,12 @@ on:
         required: false
         default: false
         type: boolean
+    secrets:
+      TELEGRAM_BOT_TOKEN:
+        required: false
+      TELEGRAM_CHAT_ID:
+        required: false
+
 
 env:
   GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
@@ -335,6 +341,75 @@ jobs:
             find ./bin/targets/ -type f -exec mv -f {} ./upload/ \;
 
             make clean -j$(nproc)
+                - name: Notify Telegram
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_CHAT:-}" ]; then
+            echo "TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID 未配置，跳过通知。"
+            exit 0
+          fi
+
+          esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+
+          case "$JOB_STATUS" in
+            success)   ICON="✅"; TITLE="编译完成" ;;
+            cancelled) ICON="⚠️"; TITLE="编译已取消" ;;
+            *)         ICON="❌"; TITLE="编译失败" ;;
+          esac
+          if [ "${WRT_TEST:-false}" = "true" ]; then
+            ICON="🧪"; TITLE="配置测试完成（未编译固件）"
+          fi
+
+          TAG="${WRT_CONFIG}-${WRT_INFO}-${WRT_BRANCH}-${WRT_DATE}"
+          REL_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          FILES=""
+          if [ -d ./wrt/upload ]; then
+            FILES=$(find ./wrt/upload -maxdepth 1 -type f ! -name 'Config-*' \
+              -printf '%f  %k KB\n' | sort | sed -n '1,12p')
+          fi
+
+          {
+            echo "<b>${ICON} OpenWrt CI：${TITLE}</b>"
+            echo
+            echo "配置：<code>${WRT_CONFIG:-unknown}</code>"
+            echo "源码：<code>${WRT_SOURCE:-unknown}</code>"
+            echo "分支：<code>${WRT_BRANCH:-unknown}</code>"
+            echo "提交：<code>${WRT_HASH:-unknown}</code>"
+            if [ -n "${WRT_KVER:-}" ] && [ "${WRT_KVER}" != "none" ]; then
+              echo "内核：<code>${WRT_KVER}</code>"
+            fi
+            echo "时间：${WRT_DATE:-unknown}"
+            if [ -n "$FILES" ]; then
+              echo
+              echo "<b>固件文件：</b>"
+              printf '%s\n' "$FILES" | esc | sed 's/^/<code>/; s/$/<\/code>/'
+            fi
+            echo
+            if [ "$JOB_STATUS" = "success" ]; then
+              echo "📦 <a href=\"${REL_URL}\">发布页 / 下载</a>"
+            fi
+            echo "🔗 <a href=\"${RUN_URL}\">Actions 运行记录</a>"
+          } > /tmp/tg.html
+
+          RESP=$(curl -sS --retry 3 --retry-delay 3 --max-time 30 \
+            -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_CHAT}" \
+            --data-urlencode "parse_mode=HTML" \
+            --data-urlencode "disable_web_page_preview=true" \
+            --data-urlencode "text@/tmp/tg.html")
+
+          echo "$RESP"
+          echo "$RESP" | jq -e '.ok == true' > /dev/null
+
           fi
 
       - name: Release Firmware
