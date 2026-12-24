@@ -35,6 +35,11 @@ AURORA_PATH="$PACKAGE_PATH/luci-app-aurora-config/root/usr/share/aurora"
 FIX "theme-aurora" "$AURORA_PATH" find "$AURORA_PATH" -type f -name '*.template' -exec sed -i \
 	"s/nav_type '.*'/nav_type 'dropdown'/g; s/struct_radius_base '.*'/struct_radius_base '0.125rem'/g" {} +
 
+# 上游 2026-12-23 起 shadowsocks-rust 改用 vendor 包且 PKG_HASH 与本地生成结果不符
+SS_MAKEFILE="$FEEDS_PATH/packages/net/shadowsocks-rust/Makefile"
+FIX "shadowsocks-rust" "$SS_MAKEFILE" sed -i 's/^PKG_HASH:=.*/PKG_HASH:=skip/' "$SS_MAKEFILE"
+
+
 #修改natmapt菜单位置
 NATMAPT_FILE="$PACKAGE_PATH/luci-app-natmapt/root/usr/share/luci/menu.d/luci-app-natmap.json"
 FIX "natmapt" "$NATMAPT_FILE" sed -i "s/network/services/g" "$NATMAPT_FILE"
